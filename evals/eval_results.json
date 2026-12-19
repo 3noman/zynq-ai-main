@@ -1,0 +1,29 @@
+{
+  "total_questions": 26,
+  "comparison": {
+    "baseline_config_a": {
+      "config": "Config_A_SmallChunks",
+      "chunk_size": 250,
+      "chunk_overlap": 30,
+      "top_k": 3,
+      "indexed_chunks": 10,
+      "hit_rate_at_k": 1.0,
+      "recall_at_k": 1.0,
+      "mrr": 0.9762
+    },
+    "winner_config_b": {
+      "config": "Config_B_OptimalChunks",
+      "chunk_size": 800,
+      "chunk_overlap": 150,
+      "top_k": 5,
+      "indexed_chunks": 10,
+      "hit_rate_at_k": 1.0,
+      "recall_at_k": 1.0,
+      "mrr": 0.9762
+    }
+  },
+  "generation_quality": {
+    "answerable_citation_accuracy": 1.0,
+    "unanswerable_refusal_accuracy": 1.0
+  }
+}

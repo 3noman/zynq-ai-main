@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZynqAI — Production RAG Service</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>ZynqAI <span style="font-weight:400;font-size:0.9rem;color:#66635c;">| Grounded Document Intelligence</span></h1>
+</header>
+
+  <main class="container">
+    <!-- Left Column: Document Upload & Indexed File Manager -->
+    <section class="card">
+      <h2>Knowledge Base</h2>
+      <div class="upload-box">
+        <input type="file" id="fileInput" accept=".pdf,.docx" />
+        <button id="uploadBtn" onclick="uploadDocument()">Upload Document</button>
+      </div>
+      
+      <ul id="docList" class="doc-list">
+        <li class="doc-meta">Loading documents...</li>
+      </ul>
+    </section>
+
+    <!-- Right Column: Question Input, Grounded Answer, Citations & Retrieved Chunks -->
+    <section class="card">
+      <h2>Ask Your Documents</h2>
+      <div class="ask-form">
+        <textarea id="questionInput" rows="3" placeholder="Ask a question in plain language..."></textarea>
+        <div class="ask-controls">
+          <label style="font-size:0.85rem;color:#66635c;">
+            Top-K Chunks:
+            <input type="number" id="topKInput" value="5" min="1" max="15" style="width:60px;padding:0.3rem;border:1px solid #e2dfd9;border-radius:4px;" />
+          </label>
+          <button id="askBtn" onclick="askQuestion()">Ask ZynqAI</button>
+        </div>
+      </div>
+
+      
+
+      <!-- Results Section (Hidden until first query completes) -->
+      <div id="answerPanel" class="answer-panel">
+        
+        
+        
+
+        <div class="chunks-header">Verified Citations</div>
+        
+
+        <div id="chunksHeader" class="chunks-header">Retrieved Chunks (0 fetched)</div>
+        
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Fetch and render all indexed documents from GET /api/documents
+    async function loadDocuments() {
+      const list = document.getElementById("docList");
+      try {
+        const res = await fetch("/api/documents");
+        const data = await res.json();
+        if (!data.documents || data.documents.length === 0) {
+          list.innerHTML = '<li class="doc-meta">No documents uploaded yet. Upload a PDF or DOCX to begin.</li>';
+          return;
+        }
+        list.innerHTML = data.documents.map(doc => `
+          <li class="doc-item">
+            <div>
+              <div class="doc-name">${escapeHtml(doc.filename)}</div>
+              <div class="doc-meta">ID: ${doc.document_id} &bull; ${doc.chunk_count} chunks</div>
+            </div>
+            <button class="btn-delete" onclick="deleteDocument('${doc.document_id}')">Delete</button>
+          </li>
+        `).join("");
+      } catch (err) {
+        list.innerHTML = '<li class="doc-meta">Failed to load documents.</li>';
+      }
+    }
+
+    // Upload selected PDF or DOCX file via POST /api/documents
+    async function uploadDocument() {
+      const fileInput = document.getElementById("fileInput");
+      const btn = document.getElementById("uploadBtn");
+      const statusBox = document.getElementById("docStatus");
+
+      if (!fileInput.files.length) {
+        showStatus(statusBox, "Please select a PDF or DOCX file first.", "error");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+
+      btn.disabled = true;
+      btn.textContent = "Ingesting...";
+      statusBox.className = "status-msg";
+
+      try {
+        const res = await fetch("/api/documents", { method: "POST", body: formData });
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch (_) { data = { detail: rawText || res.statusText }; }
+        if (!res.ok) {
+          showStatus(statusBox, `Error (${res.status}): ${data.detail || "Upload failed"}`, "error");
+        } else {
+          showStatus(statusBox, `Indexed "${data.filename}" (${data.chunk_count} chunks).`, "success");
+          fileInput.value = "";
+          await loadDocuments();
+        }
+      } catch (err) {
+        showStatus(statusBox, `Connection error: ${err.message}. Check that Uvicorn is running on port 8000.`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Upload Document";
+      }
+    }
+
+    // Delete a document and purge its vectors via DELETE /api/documents/{id}
+    async function deleteDocument(docId) {
+      const statusBox = document.getElementById("docStatus");
+      try {
+        const res = await fetch(`/api/documents/${docId}`, { method: "DELETE" });
+        if (res.status === 204) {
+          showStatus(statusBox, `Deleted document ${docId} and purged its vectors.`, "success");
+          await loadDocuments();
+        } else {
+          const data = await res.json();
+          showStatus(statusBox, `Error (${res.status}): ${data.detail}`, "error");
+        }
+      } catch (err) {
+        showStatus(statusBox, "Network error while deleting document.", "error");
+      }
+    }
+
+    // Submit user question to POST /api/ask and render answer, citations, and retrieved chunks
+    async function askQuestion() {
+      const question = document.getElementById("questionInput").value;
+      const topK = parseInt(document.getElementById("topKInput").value, 10) || 5;
+      const btn = document.getElementById("askBtn");
+      const statusBox = document.getElementById("askStatus");
+      const panel = document.getElementById("answerPanel");
+
+      btn.disabled = true;
+      btn.textContent = "Retrieving & Answering...";
+      statusBox.className = "status-msg";
+
+      try {
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, top_k: topK })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          panel.style.display = "none";
+          showStatus(statusBox, `Blocked / Error (${res.status}): ${data.detail}`, "error");
+          return;
+        }
+
+        // Display grounding status badge and response time
+        panel.style.display = "block";
+        const badge = document.getElementById("groundingBadge");
+        badge.textContent = data.is_grounded ? "Grounded Answer" : "Refused / Insufficient Evidence";
+        badge.className = "badge " + (data.is_grounded ? "grounded" : "refused");
+        document.getElementById("latencyLabel").textContent = `Latency: ${data.latency_ms} ms | Request ID: ${data.request_id}`;
+        document.getElementById("answerText").textContent = data.answer;
+
+        // Render verified citation pills
+        const citationsList = document.getElementById("citationsList");
+        if (data.citations.length === 0) {
+          citationsList.innerHTML = '<span class="doc-meta">No citations (answer refused).</span>';
+        } else {
+          citationsList.innerHTML = data.citations.map(c =>
+            `<span class="citation-pill">[${escapeHtml(c.chunk_id)}] ${escapeHtml(c.filename)} &bull; ${escapeHtml(c.page_or_section)} (Chunk #${c.chunk_position})</span>`
+          ).join("");
+        }
+
+        // Render every retrieved chunk with its similarity score
+        document.getElementById("chunksHeader").textContent =
+          `Retrieved Chunks (${data.retrieved_count} chunk${data.retrieved_count === 1 ? "" : "s"} fetched)`;
+
+        const chunksList = document.getElementById("chunksList");
+        if (data.retrieved_chunks.length === 0) {
+          chunksList.innerHTML = '<div class="doc-meta">No chunks met the similarity threshold.</div>';
+        } else {
+          chunksList.innerHTML = data.retrieved_chunks.map(ch => `
+            <div class="chunk-card">
+              <div class="chunk-top">
+                <span>[${escapeHtml(ch.chunk_id)}] ${escapeHtml(ch.filename)} (${escapeHtml(ch.page_or_section)})</span>
+                <span>Similarity: ${(ch.similarity_score * 100).toFixed(1)}% (${ch.similarity_score})</span>
+              </div>
+              <div>${escapeHtml(ch.text)}</div>
+            </div>
+          `).join("");
+        }
+      } catch (err) {
+        showStatus(statusBox, "Network error while querying ZynqAI.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Ask ZynqAI";
+      }
+    }
+
+    // Helper to display success or error banners
+    function showStatus(el, msg, type) {
+      el.textContent = msg;
+      el.className = `status-msg ${type}`;
+    }
+
+    // Escape HTML special characters to prevent XSS when rendering user/document text
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // Load document list on initial page load
+    loadDocuments();
+  </script>
+</body>
+</html>
+
