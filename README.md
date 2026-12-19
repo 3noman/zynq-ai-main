@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ZynqAI
 
 A grounded document question-answering assistant built with **FastAPI**, **FastEmbed** (`BAAI/bge-small-en-v1.5`), **FAISS**, and an OpenAI-compatible LLM endpoint. ZynqAI indexes uploaded files locally and returns answers backed by source citations and retrieved chunks.
@@ -25,3 +26,6 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
+=======
+# zynq-ai-main
+>>>>>>> origin/main
